@@ -66,6 +66,7 @@ src/
   lib/month.ts          월간 달력 주 범위·월 이동·월 요약 (순수 함수, 테스트 있음)
   lib/trend.ts          통계 주별 추이 (WeekData를 주 단위로 집계, 순수 함수, 테스트 있음)
   lib/nav.ts            헤더 메뉴 목록, 주소 → 현재 메뉴 (테스트 있음)
+  lib/list-query.ts     지원 목록 주소(?status=·?q=): 검색어 다듬기, LIKE 이스케이프, 필터 링크 (순수 함수, 테스트 있음)
   lib/image-input.ts    사진 형식 판별(시그니처)·축소 크기·한도 (순수 함수, 테스트 있음)
   components/           폼·배지·삭제 버튼, 공통 클래스(ui.ts)
     field.tsx           Field(라벨·입력·안내 줄), FormSection — 새 폼은 이것으로 만든다
@@ -78,10 +79,11 @@ src/
     image-gallery.tsx   지원 건 사진 (클라이언트). 올리기(버튼·끌어 놓기·붙여넣기, 브라우저에서 축소)·썸네일·<dialog> 크게 보기·삭제
     week-calendar.tsx   주간 캘린더 (클라이언트). @dnd-kit/core로 드래그해 날짜 이동, useOptimistic으로 먼저 반영. 요약 4칸 `Summary`는 월간도 쓴다
     month-calendar.tsx  월간 달력 (서버 컴포넌트, 드래그 없음). md 이상은 7칸 달력(칸당 3개 + "+N개 더"), 좁은 화면은 항목 있는 날만 목록
+    list-search.tsx     지원 목록 회사명 검색 (클라이언트). 0.3초 뒤·엔터에 ?q= 반영, 주소가 바뀌면 입력값 동기화
     nav-links.tsx       헤더 메뉴 (클라이언트, 지원 목록·주간·월간·통계). 지금 화면은 굵은 글자 + 아래 막대 (lib/nav.ts의 activeNav)
   app/login/            로그인 화면·액션 (비밀번호 = owner 계정, '체험하기' = startDemo)
   app/(app)/            로그인 후 화면 (layout에서 requireLogin)
-    page.tsx            지원 목록 (/?status=로 필터)
+    page.tsx            지원 목록 (/?status=로 필터, ?q=로 회사명 검색)
     applications/       등록(new)·상세([id])·수정([id]/edit), actions.ts
       [id]/images/[imageId]/route.ts  사진 내려주기 (로그인 확인, 401)
     week/               주간 캘린더 (/week?start=기준 주 일요일), actions.ts(moveWeekItem)
@@ -201,6 +203,10 @@ dev 서버가 남아 있으면(포트 3000 사용 중): 맥 `lsof -ti tcp:3000 |
   - 로그인 화면 '체험하기': 방문자마다 새 체험 계정 + 예시 데이터(가상 회사 14곳, 이력 34·일정 16, 오늘 기준 상대 날짜)를 CTE 한 문장으로 만들고 24시간 로그인. 만료 계정은 다음 체험하기 때 삭제(Cron 없음), 로그아웃하면 바로 삭제, 동시 100개 한도.
   - 체험 계정: 상단 안내 줄(삭제 시각), 지원 건 50·일정 200·사진 5장(장당 1MB) 한도.
   - PGlite로 마이그레이션·statements 25개, 실제 DB + headless Chrome으로 21개 확인 (체험 계정 A·B: B 주소 404, B id로 액션 7종 직접 호출해도 B 데이터 그대로 + 자기 데이터 대조군, owner 로그인, 로그아웃·만료 삭제, 390px). 테스트 98개.
+- 2026-11-16: **지원 목록 회사명 검색** (개발자 요청). 스키마 변경 없음.
+  - 상태 필터 위 검색 칸. 입력 0.3초 뒤(엔터는 바로) `?q=`로 `router.replace`, 서버에서 `ILIKE '%q%'`(대소문자 무시, `%`·`_`·`\`는 글자 그대로). 앞뒤 공백 제거, 50자.
+  - 상태 필터와 함께 쓴다: 칩 링크는 q 유지, 검색은 status 유지, 칩 건수도 검색 결과 기준. 결과 없으면 "검색 지우기" 링크.
+  - 체험 계정 + headless Chrome으로 16개 항목 확인 (부분·대소문자·`%`·`_`, 상태 조합, 뒤로 가기, 끝 공백 유지, 390px). 테스트 105개.
 
 ## 다음 할 일
 
@@ -227,6 +233,7 @@ dev 서버가 남아 있으면(포트 3000 사용 중): 맥 `lsof -ti tcp:3000 |
 - [x] 계정 분리 + 체험하기 — 코드 완료
 - [ ] 체험하기 확인 (개발자): 배포 주소에서 owner 다시 로그인, 체험하기(폰 포함)
 - [x] README(포트폴리오용) + 스크린샷 (`docs/screenshots/`, 체험 계정·라이트 모드 1280px로 찍음)
+- [x] 회사명 검색 확인 (개발자): 배포 주소에서 검색, 폰에서 한글 입력
 - [ ] 저장소 Public 전환 (개발자, GitHub 설정)
 
 <!-- BEGIN:nextjs-agent-rules -->

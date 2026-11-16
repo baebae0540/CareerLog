@@ -1,16 +1,20 @@
 import Link from "next/link";
 import { countByStatus, listApplications } from "@/db/queries";
+import { ListSearch } from "@/components/list-search";
 import { StatusBadge } from "@/components/status-badge";
 import { cardClass, primaryButtonClass } from "@/components/ui";
 import { isBeforeApplying } from "@/lib/application-input";
 import { formatYmd } from "@/lib/dates";
 import { parseStatus, STATUS_LABEL, STATUS_ORDER } from "@/lib/labels";
+import { listHref, parseQuery } from "@/lib/list-query";
 import { requireLogin } from "@/lib/session";
 
 export default async function ApplicationListPage(props: PageProps<"/">) {
   const { accountId } = await requireLogin();
-  const status = parseStatus((await props.searchParams).status);
-  const [items, counts] = await Promise.all([listApplications(accountId, status), countByStatus(accountId)]);
+  const searchParams = await props.searchParams;
+  const status = parseStatus(searchParams.status);
+  const q = parseQuery(searchParams.q);
+  const [items, counts] = await Promise.all([listApplications(accountId, status, q), countByStatus(accountId, q)]);
   const total = Object.values(counts).reduce((a, b) => a + b, 0);
 
   return (
@@ -22,17 +26,28 @@ export default async function ApplicationListPage(props: PageProps<"/">) {
         </Link>
       </div>
 
+      <ListSearch q={q} status={status} />
+
       {/* 상태 필터: 건수가 있는 상태만 보여준다 */}
       <nav aria-label="상태 필터" className="-mx-4 flex gap-2 overflow-x-auto px-4 pb-1">
-        <FilterLink href="/" active={!status} label="전체" count={total} />
+        <FilterLink href={listHref({ q })} active={!status} label="전체" count={total} />
         {STATUS_ORDER.filter((s) => counts[s] || s === status).map((s) => (
-          <FilterLink key={s} href={`/?status=${s}`} active={status === s} label={STATUS_LABEL[s]} count={counts[s] ?? 0} />
+          <FilterLink key={s} href={listHref({ status: s, q })} active={status === s} label={STATUS_LABEL[s]} count={counts[s] ?? 0} />
         ))}
       </nav>
 
       {items.length === 0 ? (
         <div className={`${cardClass} px-6 py-16 text-center text-zinc-500`}>
-          {status ? (
+          {q ? (
+            <>
+              <p className="mb-4">
+                {status && `${STATUS_LABEL[status]} 상태 중 `}‘{q}’와 일치하는 회사가 없습니다.
+              </p>
+              <Link href={listHref({ status })} className="text-sm font-medium text-blue-600 hover:underline">
+                검색 지우기
+              </Link>
+            </>
+          ) : status ? (
             <p>{STATUS_LABEL[status]} 상태인 지원이 없습니다.</p>
           ) : (
             <>

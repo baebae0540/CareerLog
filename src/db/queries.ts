@@ -1,28 +1,34 @@
 import "server-only";
-import { and, asc, count, desc, eq, gte, isNotNull, lt, lte, ne } from "drizzle-orm";
+import { and, asc, count, desc, eq, gte, ilike, isNotNull, lt, lte, ne } from "drizzle-orm";
 import { getDb } from "@/db";
 import { inAccount, ownApplication } from "@/db/scope";
 import { applicationImages, applications, events, statusChanges, type ApplicationStatus } from "@/db/schema";
 import { addDays, seoulDateTime } from "@/lib/dates";
+import { likePattern } from "@/lib/list-query";
 import type { FunnelApp, FunnelChange } from "@/lib/stats";
 import type { WeekData } from "@/lib/week";
 
 // 모든 함수는 첫 인자로 계정 id를 받아 그 계정의 데이터만 읽는다 (scope.ts).
 
-export async function listApplications(accountId: number, status?: ApplicationStatus) {
+/** 회사명 부분 일치 (대소문자 무시). 검색어가 없으면 조건 없음 */
+function companyMatches(q?: string) {
+  return q ? ilike(applications.company, likePattern(q)) : undefined;
+}
+
+export async function listApplications(accountId: number, status?: ApplicationStatus, q?: string) {
   return getDb()
     .select()
     .from(applications)
-    .where(and(ownApplication(accountId), status ? eq(applications.status, status) : undefined))
+    .where(and(ownApplication(accountId), status ? eq(applications.status, status) : undefined, companyMatches(q)))
     .orderBy(desc(applications.updatedAt), desc(applications.id));
 }
 
-/** 상태별 건수 (필터 탭에 표시) */
-export async function countByStatus(accountId: number) {
+/** 상태별 건수 (필터 탭에 표시, 검색어가 있으면 그 결과 안에서) */
+export async function countByStatus(accountId: number, q?: string) {
   const rows = await getDb()
     .select({ status: applications.status, total: count() })
     .from(applications)
-    .where(ownApplication(accountId))
+    .where(and(ownApplication(accountId), companyMatches(q)))
     .groupBy(applications.status);
   return Object.fromEntries(rows.map((r) => [r.status, r.total])) as Partial<
     Record<ApplicationStatus, number>
