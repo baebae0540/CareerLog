@@ -1,10 +1,10 @@
 import "server-only";
-import { and, asc, count, desc, eq, gte, ilike, isNotNull, lt, lte, ne } from "drizzle-orm";
+import { and, asc, count, desc, eq, gte, ilike, inArray, isNotNull, lt, lte, ne } from "drizzle-orm";
 import { getDb } from "@/db";
 import { inAccount, ownApplication } from "@/db/scope";
 import { applicationImages, applications, events, statusChanges, type ApplicationStatus } from "@/db/schema";
 import { addDays, seoulDateTime } from "@/lib/dates";
-import { likePattern } from "@/lib/list-query";
+import { likePattern, REJECTABLE_STATUSES, staleCutoff, type ListFilter } from "@/lib/list-query";
 import type { FunnelApp, FunnelChange } from "@/lib/stats";
 import type { WeekData } from "@/lib/week";
 
@@ -15,20 +15,34 @@ function companyMatches(q?: string) {
   return q ? ilike(applications.company, likePattern(q)) : undefined;
 }
 
-export async function listApplications(accountId: number, status?: ApplicationStatus, q?: string) {
+/** 오래된 지원: 진행 중·보류이면서 지원일이 기준일 이전(같은 날 포함). 기간이 없으면 조건 없음 */
+function staleMatches(today: string, stale?: ListFilter["stale"]) {
+  if (!stale) return undefined;
+  return and(inArray(applications.status, [...REJECTABLE_STATUSES]), lte(applications.appliedAt, staleCutoff(today, stale)));
+}
+
+/** 지원 목록 (상태·검색어·오래된 지원 기간으로 거른다). today는 오래된 지원 기준일 계산용 */
+export async function listApplications(accountId: number, { status, q, stale }: ListFilter, today: string) {
   return getDb()
     .select()
     .from(applications)
-    .where(and(ownApplication(accountId), status ? eq(applications.status, status) : undefined, companyMatches(q)))
+    .where(
+      and(
+        ownApplication(accountId),
+        status ? eq(applications.status, status) : undefined,
+        companyMatches(q),
+        staleMatches(today, stale),
+      ),
+    )
     .orderBy(desc(applications.updatedAt), desc(applications.id));
 }
 
-/** 상태별 건수 (필터 탭에 표시, 검색어가 있으면 그 결과 안에서) */
-export async function countByStatus(accountId: number, q?: string) {
+/** 상태별 건수 (필터 탭에 표시, 검색어·오래된 지원 기간이 있으면 그 결과 안에서) */
+export async function countByStatus(accountId: number, { q, stale }: Omit<ListFilter, "status">, today: string) {
   const rows = await getDb()
     .select({ status: applications.status, total: count() })
     .from(applications)
-    .where(and(ownApplication(accountId), companyMatches(q)))
+    .where(and(ownApplication(accountId), companyMatches(q), staleMatches(today, stale)))
     .groupBy(applications.status);
   return Object.fromEntries(rows.map((r) => [r.status, r.total])) as Partial<
     Record<ApplicationStatus, number>

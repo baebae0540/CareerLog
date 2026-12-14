@@ -1,12 +1,12 @@
 import Link from "next/link";
 import { countByStatus, listApplications } from "@/db/queries";
+import { ApplicationList } from "@/components/application-list";
 import { ListSearch } from "@/components/list-search";
-import { StatusBadge } from "@/components/status-badge";
 import { cardClass, primaryButtonClass } from "@/components/ui";
 import { isBeforeApplying } from "@/lib/application-input";
-import { formatYmd } from "@/lib/dates";
+import { formatYmd, todayInSeoul } from "@/lib/dates";
 import { parseStatus, STATUS_LABEL, STATUS_ORDER } from "@/lib/labels";
-import { listHref, parseQuery } from "@/lib/list-query";
+import { listHref, parseQuery, parseStale, STALE_DAYS, staleCutoff } from "@/lib/list-query";
 import { requireLogin } from "@/lib/session";
 
 export default async function ApplicationListPage(props: PageProps<"/">) {
@@ -14,7 +14,12 @@ export default async function ApplicationListPage(props: PageProps<"/">) {
   const searchParams = await props.searchParams;
   const status = parseStatus(searchParams.status);
   const q = parseQuery(searchParams.q);
-  const [items, counts] = await Promise.all([listApplications(accountId, status, q), countByStatus(accountId, q)]);
+  const stale = parseStale(searchParams.stale);
+  const today = todayInSeoul();
+  const [items, counts] = await Promise.all([
+    listApplications(accountId, { status, q, stale }, today),
+    countByStatus(accountId, { q, stale }, today),
+  ]);
   const total = Object.values(counts).reduce((a, b) => a + b, 0);
 
   return (
@@ -26,19 +31,48 @@ export default async function ApplicationListPage(props: PageProps<"/">) {
         </Link>
       </div>
 
-      <ListSearch q={q} status={status} />
+      <ListSearch q={q} status={status} stale={stale} />
 
       {/* 상태 필터: 건수가 있는 상태만 보여준다 */}
       <nav aria-label="상태 필터" className="-mx-4 flex gap-2 overflow-x-auto px-4 pb-1">
-        <FilterLink href={listHref({ q })} active={!status} label="전체" count={total} />
+        <FilterLink href={listHref({ q, stale })} active={!status} label="전체" count={total} />
         {STATUS_ORDER.filter((s) => counts[s] || s === status).map((s) => (
-          <FilterLink key={s} href={listHref({ status: s, q })} active={status === s} label={STATUS_LABEL[s]} count={counts[s] ?? 0} />
+          <FilterLink key={s} href={listHref({ status: s, q, stale })} active={status === s} label={STATUS_LABEL[s]} count={counts[s] ?? 0} />
         ))}
       </nav>
 
+      {/* 오래된 지원: 지원일로부터 n일 넘게 지난 진행 중·보류 건. 누른 칩을 다시 누르면 해제 */}
+      <div className="-mt-3 flex flex-col gap-2">
+        <nav aria-label="오래된 지원 필터" className="-mx-4 flex items-center gap-2 overflow-x-auto px-4 pb-1">
+          <span className="shrink-0 text-sm text-zinc-500">지원 후</span>
+          {STALE_DAYS.map((d) => (
+            <FilterLink
+              key={d}
+              href={listHref({ status, q, stale: stale === d ? undefined : d })}
+              active={stale === d}
+              label={`${d}일 넘음`}
+            />
+          ))}
+        </nav>
+        {stale && (
+          <p className="text-sm text-zinc-500">
+            지원일이 {formatYmd(staleCutoff(today, stale))} 이전인 진행 중·보류 건입니다. 골라서 한 번에 불합격 처리할 수 있습니다.
+          </p>
+        )}
+      </div>
+
       {items.length === 0 ? (
         <div className={`${cardClass} px-6 py-16 text-center text-zinc-500`}>
-          {q ? (
+          {stale ? (
+            <>
+              <p className="mb-4">
+                지원한 지 {stale}일 넘은 진행 중·보류 건이 없습니다{status || q ? " (지금 고른 상태·검색 안에서)" : ""}.
+              </p>
+              <Link href={listHref({ status, q })} className="text-sm font-medium text-blue-600 hover:underline">
+                기간 필터 지우기
+              </Link>
+            </>
+          ) : q ? (
             <>
               <p className="mb-4">
                 {status && `${STATUS_LABEL[status]} 상태 중 `}‘{q}’와 일치하는 회사가 없습니다.
@@ -59,36 +93,24 @@ export default async function ApplicationListPage(props: PageProps<"/">) {
           )}
         </div>
       ) : (
-        <ul className={`${cardClass} divide-y divide-zinc-200 dark:divide-zinc-800`}>
-          {items.map((a) => (
-            <li key={a.id}>
-              <Link
-                href={`/applications/${a.id}`}
-                className="flex items-center gap-4 px-4 py-3 hover:bg-zinc-50 dark:hover:bg-zinc-900"
-              >
-                <div className="min-w-0 flex-1">
-                  <p className="truncate font-semibold">{a.company}</p>
-                  <p className="truncate text-sm text-zinc-500">
-                    {a.position}
-                    {a.source && <span className="text-zinc-400"> · {a.source}</span>}
-                  </p>
-                </div>
-                <div className="flex flex-col items-end gap-1">
-                  <StatusBadge status={a.status} />
-                  <span className="text-xs text-zinc-400">
-                    {a.appliedAt && !isBeforeApplying(a.status) ? `${formatYmd(a.appliedAt)} 지원` : "지원 전"}
-                  </span>
-                </div>
-              </Link>
-            </li>
-          ))}
-        </ul>
+        <ApplicationList
+          items={items.map((a) => ({
+            id: a.id,
+            company: a.company,
+            position: a.position,
+            source: a.source,
+            status: a.status,
+            appliedLabel: a.appliedAt && !isBeforeApplying(a.status) ? `${formatYmd(a.appliedAt)} 지원` : "지원 전",
+          }))}
+          selectAllOnStart={Boolean(stale)}
+          todayLabel={formatYmd(today)}
+        />
       )}
     </section>
   );
 }
 
-function FilterLink({ href, active, label, count }: { href: string; active: boolean; label: string; count: number }) {
+function FilterLink({ href, active, label, count }: { href: string; active: boolean; label: string; count?: number }) {
   return (
     <Link
       href={href}
@@ -99,7 +121,7 @@ function FilterLink({ href, active, label, count }: { href: string; active: bool
           : "border-zinc-300 text-zinc-600 hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
       }`}
     >
-      {label} <span className="opacity-60">{count}</span>
+      {label} {count !== undefined && <span className="opacity-60">{count}</span>}
     </Link>
   );
 }

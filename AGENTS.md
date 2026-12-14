@@ -14,7 +14,7 @@ AI 에이전트(Claude Code 등)가 세션을 시작할 때 가장 먼저 읽는
 - 응답·커밋 메시지·코드 주석은 **한국어**.
 - 개발자는 맥(자택)·윈도우(회사)를 오간다 → 명령은 OS 차이 없게 `package.json` 스크립트로 제공한다. 셸 전용 문법(`&&` 체인 외의 `export`, `rm -rf` 등)을 스크립트에 넣지 않는다.
 - 범위를 지킨다. PLAN.md의 "하지 않을 것"은 개발자가 요청하기 전엔 만들지 않는다.
-- 상태 변경 SQL은 `changeStatusWithHistory`(statements.ts) 한 곳에서만 만든다 (이력 기록이 한 곳에 있도록). 이 SQL을 부르는 액션은 `changeStatus`와 면접 일정 완료(`setEventDone`) 두 곳뿐이다.
+- 상태 변경 SQL은 `changeStatusWithHistory`(statements.ts) 한 곳에서만 만든다 (이력 기록이 한 곳에 있도록). 이 SQL을 부르는 액션은 `changeStatus`, 면접 일정 완료(`setEventDone`), 일괄 불합격(`rejectApplications`) 세 곳뿐이다.
 - 모든 서버 액션·데이터 조회는 로그인 확인을 거친다 (미들웨어만 믿지 않는다).
 - 모든 조회·변경은 **계정 범위**로 좁힌다. `requireLogin()`이 돌려준 `accountId`를 queries·statements 함수의 첫 인자로 넘기고, 직접 쓰는 쿼리는 `db/scope.ts`의 `ownApplication`(지원 건)·`inAccount`(하위 테이블)를 건다. 다른 계정의 id가 오면 0행 = "없음"으로 처리한다.
 - 날짜·주 계산은 Asia/Seoul, 일요일 시작 (달력·주간 캘린더 모두). 계산 로직은 순수 함수로 분리하고 vitest로 테스트한다.
@@ -67,7 +67,7 @@ src/
   lib/month.ts          월간 달력 주 범위·월 이동·월 요약 (순수 함수, 테스트 있음)
   lib/trend.ts          통계 주별 추이 (WeekData를 주 단위로 집계, 순수 함수, 테스트 있음)
   lib/nav.ts            헤더 메뉴 목록, 주소 → 현재 메뉴 (테스트 있음)
-  lib/list-query.ts     지원 목록 주소(?status=·?q=): 검색어 다듬기, LIKE 이스케이프, 필터 링크 (순수 함수, 테스트 있음)
+  lib/list-query.ts     지원 목록 주소(?status=·?q=·?stale=): 검색어 다듬기, LIKE 이스케이프, 오래된 지원 기준일·불합격 처리 대상 상태, 필터 링크 (순수 함수, 테스트 있음)
   lib/image-input.ts    사진 형식 판별(시그니처)·축소 크기·한도 (순수 함수, 테스트 있음)
   components/           폼·배지·삭제 버튼, 공통 클래스(ui.ts)
     field.tsx           Field(라벨·입력·안내 줄), FormSection — 새 폼은 이것으로 만든다
@@ -80,11 +80,12 @@ src/
     image-gallery.tsx   지원 건 사진 (클라이언트). 올리기(버튼·끌어 놓기·붙여넣기, 브라우저에서 축소)·썸네일·<dialog> 크게 보기·삭제
     week-calendar.tsx   주간 캘린더 (클라이언트). @dnd-kit/core로 드래그해 날짜 이동, useOptimistic으로 먼저 반영. 요약 4칸 `Summary`는 월간도 쓴다
     month-calendar.tsx  월간 달력 (서버 컴포넌트, 드래그 없음). md 이상은 7칸 달력(칸당 3개 + "+N개 더"), 좁은 화면은 항목 있는 날만 목록
+    application-list.tsx  지원 목록 (클라이언트). '선택해서 불합격 처리' 모드: 체크 상자·아래 막대·<dialog> 확인창(메모)
     list-search.tsx     지원 목록 회사명 검색 (클라이언트). 0.3초 뒤·엔터에 ?q= 반영, 주소가 바뀌면 입력값 동기화
     nav-links.tsx       헤더 메뉴 (클라이언트, 지원 목록·주간·월간·통계). 지금 화면은 굵은 글자 + 아래 막대 (lib/nav.ts의 activeNav)
   app/login/            로그인 화면·액션 (비밀번호 = owner 계정, '체험하기' = startDemo)
   app/(app)/            로그인 후 화면 (layout에서 requireLogin)
-    page.tsx            지원 목록 (/?status=로 필터, ?q=로 회사명 검색)
+    page.tsx            지원 목록 (/?status=로 필터, ?q=로 회사명 검색, ?stale=30|60|90 오래된 지원)
     applications/       등록(new)·상세([id])·수정([id]/edit), actions.ts
       [id]/images/[imageId]/route.ts  사진 내려주기 (로그인 확인, 401)
     week/               주간 캘린더 (/week?start=기준 주 일요일), actions.ts(moveWeekItem)
@@ -218,6 +219,12 @@ dev 서버가 남아 있으면(포트 3000 사용 중): 맥 `lsof -ti tcp:3000 |
   - PGlite에 마이그레이션 0000~0004 적용 후 덤프를 넣어 검증: 행 수(39·54·2·3)·사진 바이트(468,454)·날짜·줄바꿈 메모·시퀀스 모두 일치.
   - 당시 용량: DB 전체 8.59MB(대부분 카탈로그), 실제 데이터 1MB 미만, 사진 3장 0.45MB → 1GB 한도에 여유.
 - 2026-12-15: 회사명 검색 칸에서 글자를 지울 때 버벅이던 것 수정. 늦게 도착한 앞 검색 결과가 입력값을 예전 검색어로 되돌리고 있었다 → 이 칸이 보낸 검색어(`sentQ`)의 결과는 입력값을 건드리지 않는다. 기다리는 동안 입력 칸을 흐리게 하던 것도 뺐다.
+- 2026-12-15: **오래된 지원 일괄 불합격** (개발자 요청). 스키마 변경 없음.
+  - 지원 목록에 "지원 후 30·60·90일 넘음" 칩(`?stale=`). 지원일이 오늘−n일 이전(같은 날 포함)인 진행 중·보류 건만. 상태 칩·검색과 함께 쓰고 칩 건수도 그 안에서 센다.
+  - "선택해서 불합격 처리" → 선택 모드(체크 상자, 행을 눌러도 체크). 기간 필터가 켜져 있으면 모두 선택된 채로 시작. 진행 중·보류(`REJECTABLE_STATUSES`)만 고를 수 있다.
+  - 확인창: 대상 회사(5개 + 외 N건), 메모(기본 "응답 없음", 모든 건에 같이), 변경일은 오늘. 되돌리기는 상세에서 가장 최근 이력 삭제.
+  - `rejectApplications`: 건마다 `changeStatusWithHistory(..., onlyFrom = REJECTABLE_STATUSES)`를 한 `db.batch`로. 그 사이 상태가 바뀐 건은 건너뛰고 건수를 알려준다. 한 번에 100건까지.
+  - PGlite로 onlyFrom SQL 9개, 체험 계정 + headless Chrome으로 22개 항목 확인 (필터 기준일, 기본 선택, 빼고 처리, 취소, 이력 메모·날짜, 비활성 상태, 390px). 테스트 112개.
 
 ## 다음 할 일
 
@@ -246,6 +253,7 @@ dev 서버가 남아 있으면(포트 3000 사용 중): 맥 `lsof -ti tcp:3000 |
 - [x] README(포트폴리오용) + 스크린샷 (`docs/screenshots/`, 체험 계정·라이트 모드 1280px로 찍음)
 - [x] 회사명 검색 확인 (개발자): 배포 주소에서 검색, 폰에서 한글 입력
 - [x] 저장소 Public 전환 (개발자, GitHub 설정)
+- [ ] 일괄 불합격 확인 (개발자): 배포 주소에서 기간 칩 → 선택 → 불합격 처리, 폰에서 아래 막대
 - [ ] 백업 습관: 지원 건을 여러 개 등록·수정한 날에는 `pnpm db:dump`를 돌려 둔다 (Neon 복구 창 6시간)
 
 <!-- BEGIN:nextjs-agent-rules -->

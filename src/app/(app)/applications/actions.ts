@@ -14,6 +14,7 @@ import {
 } from "@/db/statements";
 import {
   isBeforeInterview,
+  parseBulkReject,
   parseCreateForm,
   parseHistoryEditForm,
   parseStatusChangeForm,
@@ -24,6 +25,7 @@ import {
 import { seoulParts, todayInSeoul } from "@/lib/dates";
 import { DEMO_MAX_APPLICATIONS, DEMO_MAX_EVENTS, DEMO_MAX_IMAGE_BYTES, DEMO_MAX_IMAGES } from "@/lib/demo-seed";
 import { parseEventForm, type EventFormState } from "@/lib/event-input";
+import { REJECTABLE_STATUSES } from "@/lib/list-query";
 import {
   detectImageType,
   formatBytes,
@@ -51,6 +53,30 @@ export async function changeStatus(
   revalidatePath("/");
   revalidatePath(`/applications/${id}`);
   return { savedAt: Date.now() };
+}
+
+export type BulkRejectResult = { ok: true; changed: number; skipped: number } | { ok: false; message: string };
+
+/**
+ * 여러 지원 건을 한 번에 불합격으로 (지원 목록의 선택 모드). 변경일은 오늘, 메모는 모든 건에 같이.
+ * 진행 중·보류인 건만 바꾸고, 그 사이 다른 상태가 됐거나 없는 건은 건너뛴다 (skipped).
+ * 모든 변경을 한 db.batch(한 트랜잭션)로 실행한다.
+ */
+export async function rejectApplications(ids: number[], note: string): Promise<BulkRejectResult> {
+  const { accountId } = await requireLogin();
+  const parsed = parseBulkReject({ ids, note });
+  if (!parsed.ok) return parsed;
+
+  const db = getDb();
+  const input = { toStatus: "rejected" as const, changedOn: todayInSeoul(), note: parsed.data.note };
+  const [first, ...rest] = parsed.data.ids.map((id) =>
+    db.execute(changeStatusWithHistory(accountId, id, input, REJECTABLE_STATUSES)),
+  );
+  const results = await db.batch([first, ...rest]);
+  const changed = results.filter((r) => r.rows.length > 0).length;
+
+  revalidatePath("/", "layout");
+  return { ok: true, changed, skipped: parsed.data.ids.length - changed };
 }
 
 export async function createApplication(

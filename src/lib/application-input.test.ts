@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isBeforeInterview, parseCreateForm, parseId, parseStatusChangeForm, parseUpdateForm } from "./application-input";
+import { BULK_REJECT_MAX, isBeforeInterview, parseBulkReject, parseCreateForm, parseId, parseStatusChangeForm, parseUpdateForm } from "./application-input";
 
 function form(values: Record<string, string>) {
   const fd = new FormData();
@@ -114,5 +114,25 @@ describe("isBeforeInterview", () => {
   it("관심·지원·서류 통과만 면접 이전", () => {
     expect(["interested", "applied", "document_passed"].every((s) => isBeforeInterview(s as never))).toBe(true);
     expect(["interview", "final", "offer", "rejected", "on_hold"].some((s) => isBeforeInterview(s as never))).toBe(false);
+  });
+});
+
+describe("parseBulkReject", () => {
+  it("id 목록과 메모 (중복 id는 하나로, 메모 앞뒤 공백 제거)", () => {
+    expect(parseBulkReject({ ids: [3, 1, 3], note: " 응답 없음 " })).toEqual({
+      ok: true,
+      data: { ids: [3, 1], note: "응답 없음" },
+    });
+  });
+  it("메모를 비우면 null", () => {
+    expect(parseBulkReject({ ids: [1], note: "" })).toEqual({ ok: true, data: { ids: [1], note: null } });
+  });
+  it("빈 목록·잘못된 id·한도 초과·긴 메모는 거절", () => {
+    expect(parseBulkReject({ ids: [], note: "" }).ok).toBe(false);
+    expect(parseBulkReject({ ids: [0], note: "" }).ok).toBe(false);
+    expect(parseBulkReject({ ids: [1.5], note: "" }).ok).toBe(false);
+    expect(parseBulkReject({ ids: "1", note: "" }).ok).toBe(false);
+    expect(parseBulkReject({ ids: Array.from({ length: BULK_REJECT_MAX + 1 }, (_, i) => i + 1), note: "" }).ok).toBe(false);
+    expect(parseBulkReject({ ids: [1], note: "가".repeat(1001) }).ok).toBe(false);
   });
 });

@@ -119,6 +119,28 @@ export function parseStatusChangeForm(
   return { ok: false, state: { errors } };
 }
 
+/** 한 번에 불합격 처리할 수 있는 최대 건수 */
+export const BULK_REJECT_MAX = 100;
+
+const bulkRejectSchema = z.object({
+  ids: z
+    .array(z.number().int().positive())
+    .min(1, "불합격 처리할 지원 건을 고르세요")
+    .max(BULK_REJECT_MAX, `한 번에 ${BULK_REJECT_MAX}건까지 처리할 수 있습니다`)
+    .transform((ids) => [...new Set(ids)]),
+  note: optionalText(1000, "메모"),
+});
+export type BulkRejectInput = z.infer<typeof bulkRejectSchema>;
+
+/** 일괄 불합격 처리 입력 (지원 건 id 목록 + 모든 건에 같이 남길 메모) */
+export function parseBulkReject(input: { ids: unknown; note: unknown }):
+  | { ok: true; data: BulkRejectInput }
+  | { ok: false; message: string } {
+  const result = bulkRejectSchema.safeParse(input);
+  if (result.success) return { ok: true, data: result.data };
+  return { ok: false, message: result.error.issues[0]?.message ?? "입력을 확인하세요" };
+}
+
 export const FORM_FIELDS = [
   "company",
   "position",

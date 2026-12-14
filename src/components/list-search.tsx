@@ -5,11 +5,11 @@ import { useEffect, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import type { ApplicationStatus } from "@/db/schema";
 import { inputClass } from "@/components/ui";
-import { listHref, parseQuery, QUERY_MAX_LENGTH } from "@/lib/list-query";
+import { listHref, parseQuery, QUERY_MAX_LENGTH, type StaleDays } from "@/lib/list-query";
 
 const DEBOUNCE_MS = 300;
 
-export function ListSearch({ q, status }: { q?: string; status?: ApplicationStatus }) {
+export function ListSearch({ q, status, stale }: { q?: string; status?: ApplicationStatus; stale?: StaleDays }) {
   const router = useRouter();
   const [value, setValue] = useState(q ?? "");
   const [pending, startTransition] = useTransition();
@@ -37,7 +37,7 @@ export function ListSearch({ q, status }: { q?: string; status?: ApplicationStat
     const nextQ = parseQuery(next);
     if (nextQ === sentQ) return;
     setSentQ(nextQ);
-    startTransition(() => router.replace(listHref({ status, q: nextQ }), { scroll: false }));
+    startTransition(() => router.replace(listHref({ status, q: nextQ, stale }), { scroll: false }));
   }
 
   function onChange(next: string) {

@@ -4,6 +4,7 @@
 // 모든 문장은 첫 인자로 계정 id를 받고, 기준이 되는 지원 건을 그 계정 것으로 좁힌다
 // (다른 계정의 id를 보내면 0행 = 기존의 "대상 없음"과 같다).
 import { sql } from "drizzle-orm";
+import type { ApplicationStatus } from "@/db/schema";
 import type { ApplicationCreateInput, HistoryEditInput, StatusChangeInput } from "@/lib/application-input";
 import type { DemoSeed } from "@/lib/demo-seed";
 
@@ -29,13 +30,25 @@ export function insertApplicationWithHistory(accountId: number, data: Applicatio
  * 지원일 규칙:
  *  - 관심으로 바꾸면 지원일을 비운다 (관심 = 지원 전)
  *  - 지원 이후 단계로 바꿀 때 지원일이 비어 있으면 변경일로 채운다
+ * onlyFrom을 주면 지금 상태가 그중 하나일 때만 바꾼다 (일괄 불합격: 화면이 본 뒤 상태가 바뀌었으면 건너뜀)
  */
-export function changeStatusWithHistory(accountId: number, applicationId: number, input: StatusChangeInput) {
+export function changeStatusWithHistory(
+  accountId: number,
+  applicationId: number,
+  input: StatusChangeInput,
+  onlyFrom?: readonly ApplicationStatus[],
+) {
   const to = sql`${input.toStatus}::application_status`;
   const on = sql`${input.changedOn}::date`;
+  const fromFilter = onlyFrom
+    ? sql`and status in (${sql.join(
+        onlyFrom.map((s) => sql`${s}::application_status`),
+        sql`, `,
+      )})`
+    : sql``;
   return sql`
     with prev as (
-      select id, status from applications where id = ${applicationId} and account_id = ${accountId}
+      select id, status from applications where id = ${applicationId} and account_id = ${accountId} ${fromFilter}
     ),
     updated as (
       update applications a
