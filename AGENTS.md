@@ -30,6 +30,7 @@ AI 에이전트(Claude Code 등)가 세션을 시작할 때 가장 먼저 읽는
 - pnpm 11의 `minimumReleaseAge` 정책이 갓 나온 버전을 막는다. 꼭 필요한 버전만 `pnpm-workspace.yaml`의 `minimumReleaseAgeExclude`에 정확한 버전으로 넣는다 (`@next/*@x` 같은 패턴+버전 조합은 안 됨).
 - Next.js 16은 `middleware`가 `proxy`로 바뀌었다 (`src/proxy.ts`, Node 런타임).
 - `LayoutProps`·`PageProps` 같은 전역 타입은 Next가 생성한다. 그래서 `typecheck` 스크립트는 `next typegen`을 먼저 돌린다.
+- drizzle를 거치지 않고 `sql.query()`로 직접 `date` 칸을 읽으면 드라이버가 자정 기준 `Date`로 바꿔서 한국 날짜가 하루 밀린다 (`2026-11-23` → `2026-11-22T15:00Z`). `::text`로 꺼낸다. drizzle 스키마의 `mode: "string"`은 drizzle 쿼리에만 적용된다
 - DB 드라이버는 `neon-http`다. 대화형 트랜잭션이 없다.
   - 서로 독립적인 쿼리 여러 개 → `db.batch([...])` (한 트랜잭션으로 실행)
   - 앞 쿼리의 결과(id 등)가 뒤 쿼리에 필요 → `src/db/statements.ts`에 CTE 한 문장으로 쓴다
@@ -108,6 +109,7 @@ drizzle/                마이그레이션 SQL (drizzle-kit이 생성, 커밋함
 | `pnpm db:generate` | `schema.ts`를 바꾼 뒤 마이그레이션 SQL 생성 |
 | `pnpm db:migrate` | 마이그레이션 적용 (`.env.local`의 DB에) |
 | `pnpm db:studio` | DB 브라우저 |
+| `pnpm db:dump` | DB 전체를 복구 가능한 SQL 한 파일로 `backups/`에 받는다 (커밋 안 됨). 끝에 DB 용량도 알려준다 |
 
 dev 서버가 남아 있으면(포트 3000 사용 중): 맥 `lsof -ti tcp:3000 | xargs kill`, 윈도우 `netstat -ano | findstr :3000` 후 `taskkill /PID <번호> /F`.
 
@@ -119,6 +121,8 @@ dev 서버가 남아 있으면(포트 3000 사용 중): 맥 `lsof -ti tcp:3000 |
 - Vercel: GitHub `baebae0540/CareerLog`의 `main`에 push하면 자동 배포. 함수 리전 sin1(싱가포르)
 - Neon: 프로젝트 `CareerLog`, 브랜치 `production`, DB `neondb`, AWS Singapore. 로컬과 운영이 **같은 DB**를 쓴다
 - 환경 변수 3개(`DATABASE_URL`, `APP_PASSWORD`, `SESSION_SECRET`)는 Vercel Settings와 `.env.local`에 각각 있다
+- 무료 플랜 한도: 저장 1GB·변경 이력 1GB·컴퓨트 100 CU-시간/월. **복구 창(restore window)은 6시간**이 상한이고 scale to zero는 끌 수 없다 (5분 유휴 후 중단 → 콜드 스타트). 7일 복구·IP 허용 목록은 유료 플랜 기능이다
+- 그래서 실수로 지운 데이터는 6시간이 지나면 Neon 쪽에서 되돌릴 수 없다 → `pnpm db:dump`로 직접 받아 둔다
 
 ## 현재 상태
 
@@ -208,6 +212,12 @@ dev 서버가 남아 있으면(포트 3000 사용 중): 맥 `lsof -ti tcp:3000 |
   - 상태 필터와 함께 쓴다: 칩 링크는 q 유지, 검색은 status 유지, 칩 건수도 검색 결과 기준. 결과 없으면 "검색 지우기" 링크.
   - 체험 계정 + headless Chrome으로 16개 항목 확인 (부분·대소문자·`%`·`_`, 상태 조합, 뒤로 가기, 끝 공백 유지, 390px). 테스트 105개.
 
+- 2026-11-24: **DB 백업 스크립트** (`pnpm db:dump`). Neon이 보낸 "production checklist" 메일을 보고 복구 창이 6시간뿐인 걸 확인해서 만들었다. 스키마 변경 없음.
+  - `scripts/db-dump.mjs`: 5개 테이블을 부모→자식 순서로 읽어 `INSERT ... ON CONFLICT (id) DO NOTHING` + 시퀀스 `setval`까지 담은 SQL 한 파일(`backups/`, gitignore)로 쓴다. 헤더에 복구 방법 주석.
+  - pg_dump 없이 앱이 쓰는 neon 드라이버로만 돈다 (맥·윈도우 공통). 사진은 `decode('..','hex')`, 체험 계정은 기본 제외(`--include-demo`), `--no-images`·`--out`도 있다.
+  - PGlite에 마이그레이션 0000~0004 적용 후 덤프를 넣어 검증: 행 수(39·54·2·3)·사진 바이트(468,454)·날짜·줄바꿈 메모·시퀀스 모두 일치.
+  - 당시 용량: DB 전체 8.59MB(대부분 카탈로그), 실제 데이터 1MB 미만, 사진 3장 0.45MB → 1GB 한도에 여유.
+
 ## 다음 할 일
 
 - [x] 마이그레이션 0001 적용 (개발자), `changeStatusWithHistory` 실제 DB 검증 완료
@@ -235,6 +245,7 @@ dev 서버가 남아 있으면(포트 3000 사용 중): 맥 `lsof -ti tcp:3000 |
 - [x] README(포트폴리오용) + 스크린샷 (`docs/screenshots/`, 체험 계정·라이트 모드 1280px로 찍음)
 - [x] 회사명 검색 확인 (개발자): 배포 주소에서 검색, 폰에서 한글 입력
 - [x] 저장소 Public 전환 (개발자, GitHub 설정)
+- [ ] 백업 습관: 지원 건을 여러 개 등록·수정한 날에는 `pnpm db:dump`를 돌려 둔다 (Neon 복구 창 6시간)
 
 <!-- BEGIN:nextjs-agent-rules -->
 

@@ -37,6 +37,9 @@ yarn-error.log*
 # vercel
 .vercel
 
+# DB 백업 (pnpm db:dump, 실제 데이터라 커밋 금지)
+/backups
+
 # typescript
 *.tsbuildinfo
 next-env.d.ts
