@@ -15,12 +15,19 @@ export function ListSearch({ q, status }: { q?: string; status?: ApplicationStat
   const [pending, startTransition] = useTransition();
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
 
-  // 뒤로 가기·필터 링크 등으로 주소의 검색어가 바뀌면 입력값을 맞춘다.
+  // 마지막으로 이 입력 칸이 요청한 검색어. 그 결과가 도착해도 입력값은 건드리지 않는다
+  // (기다리는 동안 더 지우거나 쓴 글자가 예전 검색어로 되돌아가지 않게).
+  const [sentQ, setSentQ] = useState(q);
+
+  // 뒤로 가기 등 바깥에서 주소의 검색어가 바뀌었을 때만 입력값을 맞춘다.
   // 입력 중인 값과 다듬은 결과가 같으면 그대로 둔다 (끝의 공백이 지워지지 않게).
   const [prevQ, setPrevQ] = useState(q);
   if (prevQ !== q) {
     setPrevQ(q);
-    if (parseQuery(value) !== q) setValue(q ?? "");
+    if (q !== sentQ && !pending) {
+      setSentQ(q);
+      if (parseQuery(value) !== q) setValue(q ?? "");
+    }
   }
 
   useEffect(() => () => clearTimeout(timer.current), []);
@@ -28,7 +35,8 @@ export function ListSearch({ q, status }: { q?: string; status?: ApplicationStat
   function apply(next: string) {
     clearTimeout(timer.current);
     const nextQ = parseQuery(next);
-    if (nextQ === q) return;
+    if (nextQ === sentQ) return;
+    setSentQ(nextQ);
     startTransition(() => router.replace(listHref({ status, q: nextQ }), { scroll: false }));
   }
 
@@ -69,7 +77,8 @@ export function ListSearch({ q, status }: { q?: string; status?: ApplicationStat
           // 한글 조합 중 엔터는 글자 확정용이라 제출하지 않는다
           if (e.key === "Enter" && e.nativeEvent.isComposing) e.preventDefault();
         }}
-        className={`${inputClass} px-9 [&::-webkit-search-cancel-button]:appearance-none ${pending ? "opacity-70" : ""}`}
+        aria-busy={pending}
+        className={`${inputClass} px-9 [&::-webkit-search-cancel-button]:appearance-none`}
       />
       {value && (
         <button
