@@ -42,6 +42,10 @@ AI 에이전트(Claude Code 등)가 세션을 시작할 때 가장 먼저 읽는
 - 사진은 DB(`application_images.data`, bytea)에 저장한다. Vercel 함수 디스크는 요청마다 사라져서 파일로 둘 수 없다.
   - drizzle pg-core에 bytea가 없어 `schema.ts`에 customType으로 정의. neon 드라이버는 Buffer 파라미터를 `\x` 16진수로 보낸다
   - 서버 액션 요청 한도 기본 1MB → `next.config.ts`에서 4mb. 브라우저가 줄이고(긴 변 2000px) 3.5MB 묶음으로 나눠 보낸다
+  - 등록 화면의 캡처는 지원 건과 한 요청·한 SQL로 저장한다 (`insertApplicationWithHistory`의 images). 그래서 합계 3.5MB, 5장까지
+- 글자 인식(OCR)은 브라우저 안에서만 돈다 (tesseract.js, 외부 AI·CDN 안 씀 — 개발자 결정). 실행 파일·언어 데이터는 `scripts/ocr-assets.mjs`가 `public/ocr/`로 복사하고(커밋 안 함) dev·build 스크립트가 먼저 부른다. `next dev`를 직접 실행하면 빠질 수 있다 → `pnpm ocr:assets`
+  - 인식 모드는 PSM 4. 3(자동)은 제목을 빠뜨리고 11(흩어진 글자)은 한 줄을 조각낸다. 바꾸면 여러 배치의 캡처로 비교한다
+  - Tesseract가 콘솔에 `Estimating resolution as …`를 error로 찍는 것은 정상
   - 목록 조회(`listImages`)는 바이트를 빼고, 사진은 라우트(`applications/[id]/images/[imageId]`)로 따로 내려준다
 
 ## 구조
@@ -69,6 +73,10 @@ src/
   lib/nav.ts            헤더 메뉴 목록, 주소 → 현재 메뉴 (테스트 있음)
   lib/list-query.ts     지원 목록 주소(?status=·?q=·?stale=): 검색어 다듬기, LIKE 이스케이프, 오래된 지원 기준일·불합격 처리 대상 상태, 필터 링크 (순수 함수, 테스트 있음)
   lib/image-input.ts    사진 형식 판별(시그니처)·축소 크기·한도 (순수 함수, 테스트 있음)
+  lib/capture-parse.ts  캡처에서 읽은 줄 → 회사·포지션·지원 경로·링크·지원일·마감일 추정 (순수 함수, 테스트 있음)
+  lib/capture-memo.ts   캡처 메모: 첫 줄 가까운 역, 마감일, 담당업무·자격요건·우대사항·기술스택(없으면 스킬 낱말) (순수 함수, 테스트 있음)
+  lib/ocr.ts            브라우저 OCR (tesseract.js를 쓸 때만 불러온다)
+  lib/prepare-image.ts  올리기 전 브라우저에서 사진 축소 (갤러리·캡처 공용)
   components/           폼·배지·삭제 버튼, 공통 클래스(ui.ts)
     field.tsx           Field(라벨·입력·안내 줄), FormSection — 새 폼은 이것으로 만든다
     select.tsx          선택 상자 (네이티브 <select> 대신 이것을 쓴다)
@@ -77,6 +85,7 @@ src/
     event-form.tsx      일정 추가·수정 폼 (EventAddForm은 버튼으로 펼침)
     event-item.tsx      일정 한 줄 (완료 표시·수정·삭제)
     stats-charts.tsx    통계 그래프 (퍼널 세로 막대+흐름 띠, 상태 나눔 막대, 비율 막대, 지원 경로별 표, 주별 추이). 라이브러리 없이 HTML·SVG, 말풍선은 CSS
+    capture-reader.tsx  등록 화면 '캡처로 채우기' (올리기·글자 읽기·읽은 줄에서 직접 고르기). 폼 채우기·저장은 application-form.tsx
     image-gallery.tsx   지원 건 사진 (클라이언트). 올리기(버튼·끌어 놓기·붙여넣기, 브라우저에서 축소)·썸네일·<dialog> 크게 보기·삭제
     week-calendar.tsx   주간 캘린더 (클라이언트). @dnd-kit/core로 드래그해 날짜 이동, useOptimistic으로 먼저 반영. 요약 4칸 `Summary`는 월간도 쓴다
     month-calendar.tsx  월간 달력 (서버 컴포넌트, 드래그 없음). md 이상은 7칸 달력(칸당 3개 + "+N개 더"), 좁은 화면은 항목 있는 날만 목록
@@ -225,6 +234,12 @@ dev 서버가 남아 있으면(포트 3000 사용 중): 맥 `lsof -ti tcp:3000 |
   - 확인창: 대상 회사(5개 + 외 N건), 메모(기본 "응답 없음", 모든 건에 같이), 변경일은 오늘. 되돌리기는 상세에서 가장 최근 이력 삭제.
   - `rejectApplications`: 건마다 `changeStatusWithHistory(..., onlyFrom = REJECTABLE_STATUSES)`를 한 `db.batch`로. 그 사이 상태가 바뀐 건은 건너뛰고 건수를 알려준다. 한 번에 100건까지.
   - PGlite로 onlyFrom SQL 9개, 체험 계정 + headless Chrome으로 22개 항목 확인 (필터 기준일, 기본 선택, 빼고 처리, 취소, 이력 메모·날짜, 비활성 상태, 390px). 테스트 112개.
+- 2026-12-24: **캡처로 채우기** (개발자 요청). 새 지원 등록 화면. 스키마 변경 없음.
+  - 채용공고·지원 완료 화면 캡처(버튼·끌어 놓기·붙여넣기)를 브라우저에서 읽어 폼을 채우고, 확인 후 등록한다. 캡처는 지원 건 사진으로 함께 저장. 공고 1건씩.
+  - 사용자가 고친 칸은 덮어쓰지 않는다. 틀리면 읽은 줄 목록에서 "회사로/포지션으로"를 눌러 바꾼다. 지원일은 "지원일" 표시가 있을 때만, 마감일은 메모에.
+  - 메모 정리 (개발자 요청): 첫 줄에 가까운 역(캡처에 적힌 역 이름만. 주소로 역을 찾지는 않는다), 이어서 마감일·담당업무·자격요건·우대사항·기술스택.
+  - 세로로 긴 캡처는 글자가 없는 가로줄에서 잘라 끝까지 나눠 읽고(12,000px에 약 9초), 사진은 긴 변 8000px까지 보존한다.
+  - PGlite로 저장 SQL(사진 포함·실패 시 전부 취소), 체험 계정 + headless Chrome으로 확인. 시험 캡처는 가상 화면이라 실제 사이트 캡처의 정확도는 확인 전이다.
 
 ## 다음 할 일
 
@@ -254,6 +269,7 @@ dev 서버가 남아 있으면(포트 3000 사용 중): 맥 `lsof -ti tcp:3000 |
 - [x] 회사명 검색 확인 (개발자): 배포 주소에서 검색, 폰에서 한글 입력
 - [x] 저장소 Public 전환 (개발자, GitHub 설정)
 - [ ] 일괄 불합격 확인 (개발자): 배포 주소에서 기간 칩 → 선택 → 불합격 처리, 폰에서 아래 막대
+- [ ] 캡처로 채우기 확인 (개발자): 실제 원티드·사람인 등 캡처로 정확도, 폰에서 속도. 틀리는 배치는 `capture-parse.ts` 규칙과 테스트에 추가
 - [ ] 백업 습관: 지원 건을 여러 개 등록·수정한 날에는 `pnpm db:dump`를 돌려 둔다 (Neon 복구 창 6시간)
 
 <!-- BEGIN:nextjs-agent-rules -->

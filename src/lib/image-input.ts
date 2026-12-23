@@ -9,6 +9,10 @@ export const MAX_IMAGE_BYTES = 2 * 1024 * 1024;
 export const MAX_IMAGES_PER_APPLICATION = 30;
 /** 긴 변이 이보다 크면 브라우저에서 줄인다 */
 export const MAX_IMAGE_SIDE = 2000;
+/** 등록 화면에서 한 번에 넣는 캡처 최대 장수. 합계는 MAX_UPLOAD_BATCH_BYTES까지 (지원 건과 한 요청으로 저장) */
+export const MAX_CAPTURES = 5;
+/** 캡처는 세로로 긴 화면이 많아서 긴 변을 더 허용한다 (2000px로 줄이면 글자를 읽을 수 없다) */
+export const MAX_CAPTURE_SIDE = 8000;
 /** 한 번의 서버 액션 요청에 담는 최대 바이트 (next.config의 bodySizeLimit 4mb보다 여유 있게) */
 export const MAX_UPLOAD_BATCH_BYTES = 3.5 * 1024 * 1024;
 

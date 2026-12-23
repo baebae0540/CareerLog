@@ -1,10 +1,12 @@
 import { ApplicationForm } from "@/components/application-form";
 import { todayInSeoul } from "@/lib/dates";
+import { DEMO_MAX_IMAGE_BYTES } from "@/lib/demo-seed";
+import { MAX_IMAGE_BYTES } from "@/lib/image-input";
 import { requireLogin } from "@/lib/session";
 import { createApplication } from "../actions";
 
 export default async function NewApplicationPage() {
-  await requireLogin();
+  const { isDemo } = await requireLogin();
   const today = todayInSeoul();
 
   return (
@@ -15,6 +17,7 @@ export default async function NewApplicationPage() {
         initial={{ status: "applied", appliedAt: today }}
         today={today}
         withStatus
+        captureMaxBytes={isDemo ? DEMO_MAX_IMAGE_BYTES : MAX_IMAGE_BYTES}
         submitLabel="등록"
         cancelHref="/"
       />

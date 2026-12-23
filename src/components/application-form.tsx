@@ -1,10 +1,13 @@
 "use client";
 
 import Link from "next/link";
-import { useActionState, useState } from "react";
+import { startTransition, useActionState, useRef, useState } from "react";
 import type { ApplicationStatus } from "@/db/schema";
-import type { ApplicationFormState, FormField } from "@/lib/application-input";
+import { formValues, type ApplicationFormState, type FormField } from "@/lib/application-input";
+import type { CaptureFields } from "@/lib/capture-parse";
 import { STATUS_LABEL, STATUS_ORDER } from "@/lib/labels";
+import type { PreparedImage } from "@/lib/prepare-image";
+import { CaptureReader } from "./capture-reader";
 import { DatePicker } from "./date-picker";
 import { Field, FormSection } from "./field";
 import { Select } from "./select";
@@ -27,16 +30,53 @@ type Props = {
   today: string;
   /** 수정 화면처럼 상태 선택이 없을 때의 현재 상태 */
   currentStatus?: ApplicationStatus;
+  /** 주면 '캡처로 채우기'를 보여준다 (등록 화면). 캡처 한 장의 최대 바이트 */
+  captureMaxBytes?: number;
 };
 
+type Values = Partial<Record<FormField, string>>;
+
 export function ApplicationForm(props: Props) {
-  const [state, formAction, pending] = useActionState(props.action, {});
+  const formRef = useRef<HTMLFormElement>(null);
+  const [captures, setCaptures] = useState<PreparedImage[]>([]);
+  // 캡처가 마지막으로 채운 값. 사용자가 고친 칸은 다음 캡처가 덮어쓰지 않는다
+  const filled = useRef<CaptureFields>({});
+  // 보통은 폼 전송(FormData), 캡처로 채울 때는 값만 바꾼다
+  const [state, dispatch, pending] = useActionState(
+    async (prev: ApplicationFormState, payload: FormData | Values): Promise<ApplicationFormState> => {
+      if (!(payload instanceof FormData)) return { values: payload };
+      for (const c of captures) {
+        payload.append("file", c.blob, c.name);
+        payload.append("width", String(c.width));
+        payload.append("height", String(c.height));
+      }
+      return props.action(prev, payload);
+    },
+    {},
+  );
   // 검증 실패로 돌아오면 사용자가 입력했던 값으로 다시 채운다
   const values = state.values ?? props.initial;
 
+  function fill(found: CaptureFields, force = false) {
+    if (!formRef.current) return;
+    const current = formValues(new FormData(formRef.current));
+    const next: Values = { ...current };
+    for (const key of Object.keys(found) as (keyof CaptureFields)[]) {
+      const now = current[key] ?? "";
+      const untouched = now === "" || now === filled.current[key] || now === props.initial[key];
+      if (force || untouched) next[key] = found[key];
+    }
+    filled.current = { ...filled.current, ...found };
+    startTransition(() => dispatch(next));
+  }
+
   // key: 실패 응답이 올 때마다 입력값을 새로 적용 (FormBody를 다시 만든다)
   return (
-    <form action={formAction} noValidate>
+    <form ref={formRef} action={dispatch} noValidate className="flex flex-col gap-4">
+      {props.captureMaxBytes !== undefined && (
+        <CaptureReader today={props.today} maxBytes={props.captureMaxBytes} disabled={pending}
+          captures={captures} onCapturesChange={setCaptures} onFill={fill} />
+      )}
       <FormBody key={JSON.stringify(values)} {...props} values={values} state={state} pending={pending} />
     </form>
   );

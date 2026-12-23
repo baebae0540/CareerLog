@@ -12,6 +12,7 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    "public/ocr/**", // scripts/ocr-assets.mjs가 복사한 외부 파일
   ]),
 ]);
 

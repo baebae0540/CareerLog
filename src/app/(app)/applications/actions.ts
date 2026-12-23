@@ -10,10 +10,12 @@ import {
   changeStatusWithHistory,
   deleteLatestHistoryEntry,
   insertApplicationWithHistory,
+  type NewImage,
   updateHistoryEntry,
 } from "@/db/statements";
 import {
   isBeforeInterview,
+  formValues,
   parseBulkReject,
   parseCreateForm,
   parseHistoryEditForm,
@@ -30,6 +32,7 @@ import {
   detectImageType,
   formatBytes,
   MAX_IMAGE_BYTES,
+  MAX_CAPTURES,
   MAX_IMAGES_PER_APPLICATION,
   parseDimension,
 } from "@/lib/image-input";
@@ -79,6 +82,7 @@ export async function rejectApplications(ids: number[], note: string): Promise<B
   return { ok: true, changed, skipped: parsed.data.ids.length - changed };
 }
 
+/** 등록. 캡처로 채웠으면 formData에 file·width·height가 함께 온다 (지원 건과 한 문장으로 저장). */
 export async function createApplication(
   _prev: ApplicationFormState,
   formData: FormData,
@@ -92,8 +96,17 @@ export async function createApplication(
     if (total >= DEMO_MAX_APPLICATIONS) return { message: `체험 계정은 지원 건을 ${DEMO_MAX_APPLICATIONS}개까지 만들 수 있습니다.` };
   }
 
-  // 지원 건 저장 + 첫 상태 이력을 SQL 한 문장으로 (둘 중 하나만 저장되는 일 방지)
-  const result = await getDb().execute(insertApplicationWithHistory(accountId, parsed.data, todayInSeoul()));
+  // 실패로 돌아갈 때도 입력한 값은 다시 채워지게 함께 돌려준다
+  const fail = (message: string): ApplicationFormState => ({ message, values: formValues(formData) });
+  const files = readFiles(formData);
+  if (files.length > MAX_CAPTURES) return fail(`캡처는 ${MAX_CAPTURES}장까지 넣을 수 있습니다.`);
+  const imageLimit = isDemo ? await demoImageLimit(accountId, files.length) : null;
+  if (imageLimit) return fail(imageLimit);
+  const images = await readImages(formData, isDemo ? DEMO_MAX_IMAGE_BYTES : MAX_IMAGE_BYTES);
+  if (!images.ok) return fail(images.message);
+
+  // 지원 건 + 첫 상태 이력 + 캡처 사진을 SQL 한 문장으로 (일부만 저장되는 일 방지)
+  const result = await getDb().execute(insertApplicationWithHistory(accountId, parsed.data, todayInSeoul(), images.rows));
   const id = Number(result.rows[0].id);
 
   revalidatePath("/");
@@ -259,6 +272,47 @@ export async function deleteEvent(applicationId: number, eventId: number) {
 
 export type ImageUploadState = { message?: string; savedAt?: number };
 
+const readFiles = (formData: FormData) =>
+  formData.getAll("file").filter((f): f is File => f instanceof File && f.size > 0);
+
+/** formData의 사진(file, 같은 순서의 width·height)을 읽고 크기·형식을 확인한다 */
+async function readImages(
+  formData: FormData,
+  maxBytes: number,
+): Promise<{ ok: true; rows: NewImage[] } | { ok: false; message: string }> {
+  const widths = formData.getAll("width");
+  const heights = formData.getAll("height");
+  const rows: NewImage[] = [];
+  for (const [i, file] of readFiles(formData).entries()) {
+    if (file.size > maxBytes) {
+      return { ok: false, message: `사진이 너무 큽니다: ${file.name} (${formatBytes(file.size)}, 최대 ${formatBytes(maxBytes)})` };
+    }
+    const data = Buffer.from(await file.arrayBuffer());
+    const mime = detectImageType(data);
+    if (!mime) return { ok: false, message: `PNG·JPG·WebP·GIF 사진만 올릴 수 있습니다: ${file.name}` };
+    rows.push({
+      mime,
+      data,
+      size: data.length,
+      width: parseDimension(widths[i] ?? null),
+      height: parseDimension(heights[i] ?? null),
+    });
+  }
+  return { ok: true, rows };
+}
+
+/** 체험 계정의 전체 사진 장수 한도 (공개 서비스의 DB 용량 보호). 넘으면 안내 문구, 아니면 null */
+async function demoImageLimit(accountId: number, adding: number): Promise<string | null> {
+  if (adding === 0) return null;
+  const [{ all }] = await getDb()
+    .select({ all: count() })
+    .from(applicationImages)
+    .where(inAccount(accountId, applicationImages.applicationId));
+  return all + adding > DEMO_MAX_IMAGES
+    ? `체험 계정은 사진을 ${DEMO_MAX_IMAGES}장까지 올릴 수 있습니다 (지금 ${all}장).`
+    : null;
+}
+
 /**
  * 사진 올리기. formData: file(여러 개), 같은 순서의 width·height.
  * 브라우저에서 이미 줄여서 보내지만 크기·형식은 여기서 다시 확인한다.
@@ -269,10 +323,8 @@ export async function uploadImages(
   formData: FormData,
 ): Promise<ImageUploadState> {
   const { accountId, isDemo } = await requireLogin();
-  const files = formData.getAll("file").filter((f): f is File => f instanceof File && f.size > 0);
+  const files = readFiles(formData);
   if (files.length === 0) return { message: "올릴 사진을 골라 주세요." };
-  const widths = formData.getAll("width");
-  const heights = formData.getAll("height");
 
   const db = getDb();
   const [app] = await db.select({ id: applications.id }).from(applications).where(ownApplication(accountId, applicationId));
@@ -285,37 +337,13 @@ export async function uploadImages(
   if (total + files.length > MAX_IMAGES_PER_APPLICATION) {
     return { message: `사진은 지원 건마다 ${MAX_IMAGES_PER_APPLICATION}장까지 올릴 수 있습니다 (지금 ${total}장).` };
   }
-  // 체험 계정: 계정 전체 장수와 장당 크기를 더 작게 (공개 서비스의 DB 용량 보호)
-  if (isDemo) {
-    const [{ all }] = await db
-      .select({ all: count() })
-      .from(applicationImages)
-      .where(inAccount(accountId, applicationImages.applicationId));
-    if (all + files.length > DEMO_MAX_IMAGES) {
-      return { message: `체험 계정은 사진을 ${DEMO_MAX_IMAGES}장까지 올릴 수 있습니다 (지금 ${all}장).` };
-    }
-  }
-  const maxBytes = isDemo ? DEMO_MAX_IMAGE_BYTES : MAX_IMAGE_BYTES;
+  // 체험 계정: 계정 전체 장수와 장당 크기를 더 작게
+  const limit = isDemo ? await demoImageLimit(accountId, files.length) : null;
+  if (limit) return { message: limit };
+  const images = await readImages(formData, isDemo ? DEMO_MAX_IMAGE_BYTES : MAX_IMAGE_BYTES);
+  if (!images.ok) return { message: images.message };
 
-  const rows = [];
-  for (const [i, file] of files.entries()) {
-    if (file.size > maxBytes) {
-      return { message: `사진이 너무 큽니다: ${file.name} (${formatBytes(file.size)}, 최대 ${formatBytes(maxBytes)})` };
-    }
-    const data = Buffer.from(await file.arrayBuffer());
-    const mime = detectImageType(data);
-    if (!mime) return { message: `PNG·JPG·WebP·GIF 사진만 올릴 수 있습니다: ${file.name}` };
-    rows.push({
-      applicationId,
-      mime,
-      data,
-      size: data.length,
-      width: parseDimension(widths[i] ?? null),
-      height: parseDimension(heights[i] ?? null),
-    });
-  }
-
-  await db.insert(applicationImages).values(rows);
+  await db.insert(applicationImages).values(images.rows.map((r) => ({ applicationId, ...r })));
   revalidatePath(`/applications/${applicationId}`);
   return { savedAt: Date.now() };
 }

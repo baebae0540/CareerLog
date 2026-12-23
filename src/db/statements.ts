@@ -8,18 +8,41 @@ import type { ApplicationStatus } from "@/db/schema";
 import type { ApplicationCreateInput, HistoryEditInput, StatusChangeInput } from "@/lib/application-input";
 import type { DemoSeed } from "@/lib/demo-seed";
 
+export type NewImage = { mime: string; data: Buffer; size: number; width: number | null; height: number | null };
+
 /**
- * 지원 건 저장 + 첫 상태 이력 기록. 결과 행: { id }
+ * 지원 건 저장 + 첫 상태 이력 기록 + (있으면) 사진. 결과 행: { id }
  * 첫 이력의 날짜는 지원일, 지원일이 없으면(관심 등) 오늘.
  */
-export function insertApplicationWithHistory(accountId: number, data: ApplicationCreateInput, today: string) {
+export function insertApplicationWithHistory(
+  accountId: number,
+  data: ApplicationCreateInput,
+  today: string,
+  images: NewImage[] = [],
+) {
+  const insertImages =
+    images.length > 0
+      ? sql`,
+    images as (
+      insert into application_images (application_id, mime, data, size, width, height)
+      select inserted.id, v.mime, v.data, v.size, v.width, v.height
+      from inserted cross join (values ${sql.join(
+        images.map(
+          (i, n) =>
+            sql`(${n}::int, ${i.mime}::text, ${i.data}::bytea, ${i.size}::int, ${i.width}::int, ${i.height}::int)`,
+        ),
+        sql`, `,
+      )}) as v (n, mime, data, size, width, height)
+      order by v.n
+    )`
+      : sql``;
   return sql`
     with inserted as (
       insert into applications (account_id, company, position, job_url, source, status, applied_at, memo)
       values (${accountId}, ${data.company}, ${data.position}, ${data.jobUrl}, ${data.source},
               ${data.status}, ${data.appliedAt}, ${data.memo})
       returning id, status, applied_at
-    )
+    )${insertImages}
     insert into status_changes (application_id, from_status, to_status, changed_on)
     select id, null, status, coalesce(applied_at, ${today}::date) from inserted
     returning application_id as id`;

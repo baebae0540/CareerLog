@@ -163,7 +163,8 @@ type ParseResult<T> =
   | { ok: true; data: T }
   | { ok: false; state: ApplicationFormState };
 
-function readForm(formData: FormData) {
+/** 폼에 입력된 값 그대로 (다시 채울 때 쓴다) */
+export function formValues(formData: FormData) {
   const values: Partial<Record<FormField, string>> = {};
   for (const key of FORM_FIELDS) {
     const v = formData.get(key);
@@ -173,7 +174,7 @@ function readForm(formData: FormData) {
 }
 
 function parse<T>(schema: z.ZodType<T, unknown>, formData: FormData): ParseResult<T> {
-  const values = readForm(formData);
+  const values = formValues(formData);
   const result = schema.safeParse(values);
   if (result.success) return { ok: true, data: result.data };
 

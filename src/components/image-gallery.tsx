@@ -2,13 +2,12 @@
 
 import { useEffect, useRef, useState, useTransition } from "react";
 import {
-  fitWithin,
   formatBytes,
   IMAGE_TYPES,
-  MAX_IMAGE_BYTES,
   MAX_IMAGES_PER_APPLICATION,
   MAX_UPLOAD_BATCH_BYTES,
 } from "@/lib/image-input";
+import { prepareImage, type PreparedImage } from "@/lib/prepare-image";
 import { dangerButtonClass, linkButtonClass, secondaryButtonClass } from "./ui";
 
 export type GalleryImage = { id: number; size: number; width: number | null; height: number | null };
@@ -21,51 +20,10 @@ type Props = {
   deleteAction: (imageId: number) => Promise<void>;
 };
 
-/** 이 크기 이하이고 긴 변이 MAX_IMAGE_SIDE 이하면 원본 그대로 올린다 */
-const KEEP_ORIGINAL_BYTES = 1.5 * 1024 * 1024;
-
-type Prepared = { blob: Blob; name: string; width: number; height: number };
-
-/** 올리기 전에 브라우저에서 줄인다. 큰 사진은 JPEG로 다시 저장. */
-async function prepare(file: File): Promise<Prepared> {
-  let bitmap: ImageBitmap;
-  try {
-    bitmap = await createImageBitmap(file);
-  } catch {
-    throw new Error(`열 수 없는 사진입니다: ${file.name} (PNG·JPG·WebP·GIF만 가능)`);
-  }
-  const original = { width: bitmap.width, height: bitmap.height };
-  const target = fitWithin(original.width, original.height);
-  const needsResize = target.width < original.width;
-
-  // GIF는 움직임이 사라지지 않게 원본 그대로
-  if (file.type === "image/gif" || (!needsResize && file.size <= KEEP_ORIGINAL_BYTES)) {
-    bitmap.close();
-    if (file.size > MAX_IMAGE_BYTES) {
-      throw new Error(`사진이 너무 큽니다: ${file.name} (${formatBytes(file.size)}, 최대 ${formatBytes(MAX_IMAGE_BYTES)})`);
-    }
-    return { blob: file, name: file.name, ...original };
-  }
-
-  const canvas = document.createElement("canvas");
-  canvas.width = target.width;
-  canvas.height = target.height;
-  const ctx = canvas.getContext("2d")!;
-  ctx.fillStyle = "#fff"; // 투명한 PNG가 JPEG에서 검게 되지 않도록
-  ctx.fillRect(0, 0, target.width, target.height);
-  ctx.drawImage(bitmap, 0, 0, target.width, target.height);
-  bitmap.close();
-
-  const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.85));
-  if (!blob) throw new Error(`사진을 변환하지 못했습니다: ${file.name}`);
-  if (blob.size > MAX_IMAGE_BYTES) throw new Error(`줄여도 너무 큰 사진입니다: ${file.name}`);
-  return { blob, name: file.name.replace(/\.[^.]+$/, "") + ".jpg", ...target };
-}
-
 /** 한 번의 요청이 서버 한도를 넘지 않게 묶는다 */
-function toBatches(items: Prepared[]): Prepared[][] {
-  const batches: Prepared[][] = [];
-  let current: Prepared[] = [];
+function toBatches(items: PreparedImage[]): PreparedImage[][] {
+  const batches: PreparedImage[][] = [];
+  let current: PreparedImage[] = [];
   let bytes = 0;
   for (const item of items) {
     if (current.length > 0 && bytes + item.blob.size > MAX_UPLOAD_BATCH_BYTES) {
@@ -106,7 +64,7 @@ export function ImageGallery({ applicationId, images, uploadAction, deleteAction
       try {
         setProgress("사진 준비 중…");
         const prepared = [];
-        for (const file of picked) prepared.push(await prepare(file));
+        for (const file of picked) prepared.push(await prepareImage(file));
 
         let done = 0;
         for (const batch of toBatches(prepared)) {

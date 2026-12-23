@@ -1,6 +1,7 @@
 allowBuilds:
   esbuild: true
   sharp: false
+  tesseract.js: false
   unrs-resolver: false
 
 # Next.js 16.4.5는 RCE 패치 버전이라 배포 직후지만 사용한다 (HANDOFF 3장).
